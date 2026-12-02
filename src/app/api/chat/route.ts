@@ -7,7 +7,7 @@ import {
   getPollinationsStatus,
   markPollinationsLimitReached,
   recordPollinationsPaidImage,
-} from "@/shared/api/supabaseAdmin";
+} from "@/shared/api/supabaseAdmin" ;
 import { env } from "@/shared/config/env";
 
 const IMAGE_GENERATION_RULE = " CRITICAL RULE: The user is explicitly asking you to generate an image. You MUST end your reply with the exact tag [IMAGE: detailed 8k photorealistic description in English of the exact image the user requested]. Never forget the [IMAGE: ...] brackets.";
