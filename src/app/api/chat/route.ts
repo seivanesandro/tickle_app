@@ -1,7 +1,13 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@/shared/api/supabaseServer";
-import { GLOBAL_DAILY_FREE_LIMIT, getGlobalDailyMessageCount } from "@/shared/api/supabaseAdmin";
+import {
+  GLOBAL_DAILY_FREE_LIMIT,
+  getGlobalDailyMessageCount,
+  getPollinationsStatus,
+  markPollinationsLimitReached,
+  recordPollinationsPaidImage,
+} from "@/shared/api/supabaseAdmin";
 import { env } from "@/shared/config/env";
 
 const IMAGE_GENERATION_RULE = " CRITICAL RULE: The user is explicitly asking you to generate an image. You MUST end your reply with the exact tag [IMAGE: detailed 8k photorealistic description in English of the exact image the user requested]. Never forget the [IMAGE: ...] brackets.";
@@ -116,7 +122,8 @@ export async function POST(req: NextRequest) {
             lower.includes("combo explosivo") ||
             lower.includes("queres que continue explorando") ||
             lower.includes("mergulhar juntos neste jogo") ||
-            lower.includes("aguarda **45 segundos**")
+            lower.includes("aguarda **45 segundos**") ||
+            lower.includes("limite: 1 imagem por minuto")
           ) {
             return false;
           }
@@ -159,10 +166,10 @@ export async function POST(req: NextRequest) {
     const userAskedForImage =
       typeof content === "string" &&
       (imageBase64
-        ? /(?:cria|criar|cries|gera|gerar|geres|desenha|desenhar|desenhes|faz|fazer|faças|facas|transforma|transformar|transformes|grava|gravar|graves)\b.*(?:foto|fotos|imagem|imagens|fotografia|picture|image|retrato)/i.test(
+        ? /(?:cria|criar|cries|gera|gerar|geres|desenha|desenhar|desenhes|faz|fazer|faças|facas|transforma|transformar|transformes|grava|gravar|graves)\b.*(?:foto|fotos|fotto|fto|imagem|imagens|iagem|imajem|imagm|imagn|img|fotografia|picture|image|retrato|desenho)/i.test(
             content
           )
-        : /(?:cria|criar|cries|gera|gerar|geres|desenha|desenhar|desenhes|faz|fazer|faças|facas|mostra|mostrar|mostres|manda|mandar|mandes|envia|enviar|envies|tira|tirar|tires|grava|gravar|graves|d[aá]|quero|queres|podes\s+(?:mostrar|mandar|enviar|criar|gerar|fazer)|ver\s+uma)\b.*(?:foto|fotos|imagem|imagens|fotografia|picture|image|retrato|selfie)/i.test(
+        : /(?:cria|criar|cries|gera|gerar|geres|desenha|desenhar|desenhes|faz|fazer|faças|facas|mostra|mostrar|mostres|manda|mandar|mandes|envia|enviar|envies|tira|tirar|tires|grava|gravar|graves|d[aá]|quero|queres|podes\s+(?:mostrar|mandar|enviar|criar|gerar|fazer)|ver\s+uma)\b.*(?:foto|fotos|fotto|fto|imagem|imagens|iagem|imajem|imagm|imagn|img|fotografia|picture|image|retrato|selfie|desenho)/i.test(
             content
           ));
 
@@ -426,6 +433,8 @@ export async function POST(req: NextRequest) {
     let generatedImageUrl: string | null = null;
     let aiImageStoragePath: string | null = null;
     let imageRateLimited = false;
+    let cooldownSeconds = 0;
+    const IMAGE_COOLDOWN_SECONDS = 60;
 
     const imageTagMatch = aiResponseText.match(/\[(?:IMAGE|IMAGEM):\s*([^\]]+)\]/i);
     // Limpar sempre qualquer tag [IMAGE: ...] do texto visível
@@ -460,30 +469,87 @@ export async function POST(req: NextRequest) {
 
     let finalImagePrompt: string | null = null;
     if (userAskedForImage) {
-      let rawPrompt = imageTagMatch ? imageTagMatch[1].trim() : content.slice(0, 400).trim();
+      // Cooldown de servidor (60 segundos por utilizador entre cada imagem gerada — funciona na Vercel e em localhost)
+      const { data: lastGenImages } = await supabase
+        .from("message_images")
+        .select("created_at, messages!inner(role)")
+        .eq("messages.role", "assistant")
+        .order("created_at", { ascending: false })
+        .limit(1);
 
-      // Se o utilizador escreveu apenas "Cria a imagem que te pedi" e a IA não gerou a tag [IMAGE: ...],
-      // recupera o pedido de imagem da última mensagem do utilizador no histórico!
-      if (!imageTagMatch && /(?:que\s+te\s+pedi|que\s+pedi|anterior)/i.test(rawPrompt)) {
-        const lastUserRequest = [...previousMessages]
-          .reverse()
-          .find((m) => m.role === "user" && m.content && m.content.length > 15);
-        if (lastUserRequest?.content) {
-          rawPrompt = lastUserRequest.content.slice(0, 400).trim();
+      const lastImgTime = lastGenImages?.[0]?.created_at
+        ? new Date(lastGenImages[0].created_at).getTime()
+        : 0;
+      const elapsedSec = (Date.now() - lastImgTime) / 1000;
+
+      if (lastImgTime > 0 && elapsedSec < IMAGE_COOLDOWN_SECONDS) {
+        cooldownSeconds = Math.max(1, Math.ceil(IMAGE_COOLDOWN_SECONDS - elapsedSec));
+        imageRateLimited = true;
+        aiResponseText = `⏳ Aguarda **${cooldownSeconds} segundos** antes de pedires uma nova imagem (limite: 1 imagem por minuto).`;
+      } else {
+        let rawPrompt = imageTagMatch ? imageTagMatch[1].trim() : content.slice(0, 400).trim();
+
+        // Se o utilizador escreveu apenas "Cria a imagem que te pedi" e a IA não gerou a tag [IMAGE: ...],
+        // recupera o pedido de imagem da última mensagem do utilizador no histórico!
+        if (!imageTagMatch && /(?:que\s+te\s+pedi|que\s+pedi|anterior)/i.test(rawPrompt)) {
+          const lastUserRequest = [...previousMessages]
+            .reverse()
+            .find((m) => m.role === "user" && m.content && m.content.length > 15);
+          if (lastUserRequest?.content) {
+            rawPrompt = lastUserRequest.content.slice(0, 400).trim();
+          }
         }
-      }
 
-      const cleanedPrompt = rawPrompt
-        .replace(
-          /^(?:por\s+falar\s+em\s+\w+,?\s*)?(?:cria|criar|gera|gerar|desenha|desenhar|faz|fazer|mostra|mostrar|manda|mandar|envia|enviar|quero\s+ver|quero)\s+(?:uma\s+|um\s+|a\s+|o\s+)?(?:foto|imagem|fotografia|retrato)\s*(?:que\s+te\s+pedi)?\s*(?:de\s+|do\s+|da\s+|com\s+)?/i,
-          ""
-        )
-        .trim();
+        const cleanedPrompt = rawPrompt
+          .replace(
+            /^(?:por\s+falar\s+em\s+\w+,?\s*)?(?:cria|criar|gera|gerar|desenha|desenhar|faz|fazer|mostra|mostrar|manda|mandar|envia|enviar|quero\s+ver|quero)\s+(?:uma\s+|um\s+|a\s+|o\s+)?(?:foto|fotto|fto|imagem|iagem|imajem|imagm|imagn|img|fotografia|retrato|desenho)\s*(?:que\s+te\s+pedi)?\s*(?:de\s+|do\s+|da\s+|com\s+)?/i,
+            ""
+          )
+          .trim();
 
-      finalImagePrompt = cleanedPrompt.length > 3 ? cleanedPrompt : rawPrompt;
+        finalImagePrompt = cleanedPrompt.length > 3 ? cleanedPrompt : rawPrompt;
 
-      if (aiRefused || !aiResponseText) {
-        aiResponseText = "Aqui tens a imagem que pediste:";
+        // Se a IA de chat não devolveu a tag [IMAGE: ... em Inglês], traduz rapidamente o pedido
+        // para Inglês usando openrouter/free ($0.00) para que o FLUX entenda exatamente o que foi pedido
+        if (!imageTagMatch && finalImagePrompt) {
+          try {
+            const transRes = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+              method: "POST",
+              headers: {
+                Authorization: "Bearer " + env.OPENROUTER_API_KEY,
+                "Content-Type": "application/json",
+              },
+              signal: AbortSignal.timeout(8000),
+              body: JSON.stringify({
+                model: "openrouter/free",
+                max_tokens: 120,
+                messages: [
+                  {
+                    role: "system",
+                    content:
+                      "Translate the user's image request into a concise, vivid English image generation prompt (photorealistic, high detail). Return ONLY the English prompt text, with no quotes, no explanations, and no extra words.",
+                  },
+                  { role: "user", content: finalImagePrompt },
+                ],
+              }),
+            });
+            const transData = await transRes.json();
+            const translated = transData?.choices?.[0]?.message?.content?.trim();
+            const isTranslationRefusal =
+              /(?:i\s+cannot|i\s+can't|i'm\s+sorry|não\s+(?:posso|consigo)|as\s+an\s+ai)/i.test(
+                translated || ""
+              );
+            if (transRes.ok && translated && translated.length > 5 && !isTranslationRefusal) {
+              finalImagePrompt = translated.replace(/^["']|["']$/g, "");
+            }
+          } catch {
+            // Mantém o prompt original se a tradução falhar
+          }
+        }
+
+        if (aiRefused || !aiResponseText) {
+          aiResponseText = "Aqui tens a imagem que pediste:";
+        }
       }
     }
 
@@ -558,9 +624,16 @@ export async function POST(req: NextRequest) {
       };
 
       const seed = Math.floor(Math.random() * 1000000);
+      const pollinationsStatus = await getPollinationsStatus();
+      const canUsePaidPollinations =
+        Boolean(env.POLLINATIONS_API_KEY) &&
+        !pollinationsStatus.using_free_fallback &&
+        pollinationsStatus.images_generated < pollinationsStatus.image_limit;
 
-      // 1ª Tentativa: Nova API oficial Pollinations (gen.pollinations.ai) se POLLINATIONS_API_KEY estiver configurada
-      if (env.POLLINATIONS_API_KEY) {
+      // 1ª Tentativa: Nova API oficial Pollinations (gen.pollinations.ai) enquanto a chave estiver dentro do limite.
+      // Se atingir o limite (ou devolver 402/403 sem saldo), regista na página Admin e passa SILENCIOSAMENTE para a API Free
+      // (o utilizador não recebe nenhuma notificação da mudança para a API Free).
+      if (canUsePaidPollinations) {
         try {
           const genUrl = `https://gen.pollinations.ai/image/${encodeURIComponent(finalImagePrompt)}?model=flux&width=1024&height=1024&nologo=true&seed=${seed}`;
           const imgRes = await fetch(genUrl, {
@@ -573,9 +646,14 @@ export async function POST(req: NextRequest) {
           const contentType = imgRes.headers.get("content-type") || "";
           if (imgRes.ok && contentType.includes("image")) {
             imgBuffer = Buffer.from(await imgRes.arrayBuffer());
+            await recordPollinationsPaidImage();
+          } else if (imgRes.status === 402 || imgRes.status === 403) {
+            await markPollinationsLimitReached(
+              `Saldo da chave Pollinations esgotado (HTTP ${imgRes.status}) — em uso: API Model Free`
+            );
           }
         } catch {
-          // Segue para fallback abaixo
+          // Segue silenciosamente para a API Free abaixo
         }
       }
 
@@ -662,6 +740,7 @@ export async function POST(req: NextRequest) {
       content: aiResponseText,
       imageUrl: generatedImageUrl,
       imageRateLimited,
+      cooldownSeconds,
       dailyLimitReached: reachedLimitNow,
     });
 

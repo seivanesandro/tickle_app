@@ -11,9 +11,12 @@ import {
   CalendarClock,
   Users,
   Loader2,
+  ImageIcon,
+  RotateCcw,
 } from "lucide-react";
 import { IUser } from "@/entities/user/model/types";
-import { deleteUserByAdmin } from "@/features/admin/actions";
+import type { PollinationsStatus } from "@/shared/api/supabaseAdmin";
+import { deleteUserByAdmin, resetPollinationsApiByAdmin } from "@/features/admin/actions";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
@@ -21,15 +24,23 @@ interface AdminClientProps {
   currentAdminId: string;
   initialUsers: IUser[];
   dailyLimit: number;
+  initialPollinationsStatus: PollinationsStatus;
+  hasPollinationsKey: boolean;
 }
 
 export function AdminClient({
   currentAdminId,
   initialUsers,
   dailyLimit,
+  initialPollinationsStatus,
+  hasPollinationsKey,
 }: AdminClientProps) {
   const router = useRouter();
   const [users, setUsers] = useState<IUser[]>(initialUsers);
+  const [pollinations, setPollinations] = useState<PollinationsStatus>(
+    initialPollinationsStatus
+  );
+  const [isResettingPollinations, setIsResettingPollinations] = useState(false);
   const [deletingUserId, setDeletingUserId] = useState<string | null>(null);
   const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(
     null
@@ -55,6 +66,39 @@ export function AdminClient({
     100,
     Math.round((globalDailyCount / dailyLimit) * 100)
   );
+
+  const isPollinationsOnFree =
+    !hasPollinationsKey ||
+    pollinations.using_free_fallback ||
+    pollinations.images_generated >= pollinations.image_limit;
+  const pollinationsProgressPercent = Math.min(
+    100,
+    Math.round(
+      (pollinations.images_generated / Math.max(1, pollinations.image_limit)) * 100
+    )
+  );
+
+  async function handleResetPollinations() {
+    setIsResettingPollinations(true);
+    try {
+      const res = await resetPollinationsApiByAdmin();
+      if (res.success && res.status) {
+        setPollinations(res.status);
+        toast.success("API Pollinations reativada!", {
+          description: "O contador de imagens foi reiniciado para 0.",
+        });
+        router.refresh();
+      } else {
+        toast.error("Erro ao reiniciar API Pollinations", {
+          description: res.error,
+        });
+      }
+    } catch {
+      toast.error("Erro de ligação ao servidor.");
+    } finally {
+      setIsResettingPollinations(false);
+    }
+  }
 
   async function handleDeleteUser(targetUser: IUser) {
     if (targetUser.id === currentAdminId) {
@@ -115,7 +159,7 @@ export function AdminClient({
       {/* MAIN CONTENT */}
       <main className="flex-1 max-w-5xl w-full mx-auto p-4 md:p-8 space-y-8">
         {/* TOP CARDS: CONTADORES GLOBAIS */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Card 1: Limite Diário Global (X / 50) */}
           <div className="rounded-xl border bg-card p-6 shadow-sm flex flex-col justify-between space-y-4">
             <div className="flex items-start justify-between">
@@ -190,6 +234,84 @@ export function AdminClient({
               Soma acumulada de todas as mensagens de texto e imagens enviadas
               pelos utilizadores registados.
             </p>
+          </div>
+
+          {/* Card 3: API Pollinations (Imagens Pagas / Quests -> Fallback Silencioso para API Free) */}
+          <div className="rounded-xl border bg-card p-6 shadow-sm flex flex-col justify-between space-y-4">
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="text-xs uppercase tracking-wider text-muted-foreground font-semibold">
+                    API Pollinations de Hoje (UTC)
+                  </p>
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span className="text-3xl font-extrabold text-foreground">
+                      {pollinations.images_generated}
+                    </span>
+                    <span className="text-lg text-muted-foreground font-medium">
+                      / {pollinations.image_limit} imgs
+                    </span>
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-lg bg-primary/10 text-primary">
+                  <ImageIcon className="h-5 w-5" />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="h-2.5 w-full rounded-full bg-muted overflow-hidden">
+                  <div
+                    className={`h-full transition-all duration-300 ${
+                      isPollinationsOnFree ? "bg-amber-500" : "bg-primary"
+                    }`}
+                    style={{ width: `${pollinationsProgressPercent}%` }}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={
+                        isPollinationsOnFree
+                          ? "text-amber-500 font-semibold"
+                          : "text-primary font-semibold"
+                      }
+                    >
+                      {!hasPollinationsKey
+                        ? "⚠️ Sem chave API — Em uso: API Free"
+                        : isPollinationsOnFree
+                          ? "⚠️ Limite atingido — Em uso: API Model Free"
+                          : "🟢 API Pollinations ativa (Chave FLUX)"}
+                    </span>
+                    <span className="text-muted-foreground shrink-0">
+                      Renova às 00:00 UTC
+                    </span>
+                  </div>
+
+                  {isPollinationsOnFree && hasPollinationsKey && (
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <span className="text-[11px] text-muted-foreground truncate">
+                        Passou em silêncio (sem aviso aos users)
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-6 px-2 text-[11px]"
+                        disabled={isResettingPollinations}
+                        onClick={handleResetPollinations}
+                      >
+                        {isResettingPollinations ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <>
+                            <RotateCcw className="mr-1 h-3 w-3" />
+                            Reativar
+                          </>
+                        )}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
           </div>
         </div>
 

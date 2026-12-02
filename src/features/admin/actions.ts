@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/shared/api/supabaseServer";
-import { createAdminClient } from "@/shared/api/supabaseAdmin";
+import { createAdminClient, resetPollinationsStatus } from "@/shared/api/supabaseAdmin";
 
 export async function deleteUserByAdmin(targetUserId: string) {
   try {
@@ -84,5 +84,36 @@ export async function deleteUserByAdmin(targetUserId: string) {
     return { success: true };
   } catch {
     return { success: false, error: "Erro interno ao apagar utilizador." };
+  }
+}
+
+export async function resetPollinationsApiByAdmin() {
+  try {
+    const supabase = await createClient();
+    const {
+      data: { user },
+      error: authError,
+    } = await supabase.auth.getUser();
+
+    if (authError || !user) {
+      return { success: false, error: "Não autenticado." };
+    }
+
+    const supabaseAdmin = createAdminClient();
+    const { data: callerProfile, error: roleError } = await supabaseAdmin
+      .from("users")
+      .select("role")
+      .eq("id", user.id)
+      .single();
+
+    if (roleError || callerProfile?.role !== "admin") {
+      return { success: false, error: "Acesso negado." };
+    }
+
+    const status = await resetPollinationsStatus();
+    revalidatePath("/admin");
+    return { success: true, status };
+  } catch {
+    return { success: false, error: "Erro interno ao reiniciar estado da API Pollinations." };
   }
 }

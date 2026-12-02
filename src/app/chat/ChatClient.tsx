@@ -200,12 +200,13 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
         });
 
         if (data.imageRateLimited) {
-          toast.warning("Aguarda 45 segundos", {
-            description: "O gerador gratuito está em cooldown (1 imagem a cada 45s). Tenta novamente daqui a pouco.",
+          const secs = data.cooldownSeconds || 60;
+          toast.warning(`Aguarda ${secs} segundos`, {
+            description: "Limite de geração: 1 imagem por minuto. Tenta novamente daqui a pouco.",
           });
         } else if (data.imageUrl) {
-          toast.info("Imagem gerada!", {
-            description: "Deves esperar 45 segundos para gerar uma nova imagem.",
+          toast.success("Imagem gerada!", {
+            description: "Podes gerar a próxima imagem dentro de 1 minuto.",
           });
         }
       }
