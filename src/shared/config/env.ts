@@ -8,6 +8,7 @@ const envSchema = z.object({
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().min(1, "A chave Anon do Supabase é obrigatória"),
   SUPABASE_SERVICE_ROLE_KEY: isServer ? z.string().min(1, "A Service Role Key é obrigatória no servidor") : z.any().optional(),
   OPENROUTER_API_KEY: isServer ? z.string().min(1, "A chave da API do OpenRouter é obrigatória no servidor") : z.any().optional(),
+  POLLINATIONS_API_KEY: z.string().optional(),
 });
 
 const processEnv = {
@@ -16,6 +17,7 @@ const processEnv = {
   ...(isServer && {
     SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY,
+    POLLINATIONS_API_KEY: process.env.POLLINATIONS_API_KEY,
   }),
 };
 

@@ -154,16 +154,15 @@ export async function POST(req: NextRequest) {
     if (storagePath) await supabase.from("message_images").insert({ message_id: messageData.id, storage_path: storagePath });
 
     // 7. Verificar se o utilizador pediu explicitamente para GERAR uma imagem:
-    // - Se NÃO enviou foto anexada: aceita verbos de criação/pedido + foto/imagem.
-    // - Se ENVIOU uma foto anexada como referência (ex: "cria uma imagem com a tua face mas com corpo..."):
-    //   ativa também o gerador de imagens se o texto contiver um comando explícito de criação ("cria/gera/desenha/faz uma imagem/foto").
+    // - Se NÃO enviou foto anexada: aceita verbos de criação/pedido (incluindo subjuntivo: cries, geres, faças, mostres, etc.) + foto/imagem.
+    // - Se ENVIOU uma foto anexada como referência: ativa também o gerador de imagens se o texto contiver comando de criação.
     const userAskedForImage =
       typeof content === "string" &&
       (imageBase64
-        ? /(?:cria|criar|gera|gerar|desenha|desenhar|faz|fazer|transforma|transformar)\b.*(?:foto|fotos|imagem|imagens|fotografia|picture|image|retrato)/i.test(
+        ? /(?:cria|criar|cries|gera|gerar|geres|desenha|desenhar|desenhes|faz|fazer|faças|facas|transforma|transformar|transformes|grava|gravar|graves)\b.*(?:foto|fotos|imagem|imagens|fotografia|picture|image|retrato)/i.test(
             content
           )
-        : /(?:cria|criar|gera|gerar|desenha|desenhar|faz|fazer|mostra|mostrar|manda|mandar|envia|enviar|tira|tirar|d[aá]|quero|queres|podes\s+(?:mostrar|mandar|enviar|criar|gerar|fazer)|ver\s+uma)\b.*(?:foto|fotos|imagem|imagens|fotografia|picture|image|retrato|selfie)/i.test(
+        : /(?:cria|criar|cries|gera|gerar|geres|desenha|desenhar|desenhes|faz|fazer|faças|facas|mostra|mostrar|mostres|manda|mandar|mandes|envia|enviar|envies|tira|tirar|tires|grava|gravar|graves|d[aá]|quero|queres|podes\s+(?:mostrar|mandar|enviar|criar|gerar|fazer)|ver\s+uma)\b.*(?:foto|fotos|imagem|imagens|fotografia|picture|image|retrato|selfie)/i.test(
             content
           ));
 
@@ -490,44 +489,140 @@ export async function POST(req: NextRequest) {
 
     if (finalImagePrompt) {
       let imgBuffer: Buffer | null = null;
+      let imgMimeType = "image/jpeg";
+      let imgExt = "jpg";
+      let hitCooldown45s = false;
 
-      // Tenta primeiro o modelo 'flux' (sem enhance=true para não bloquear nem dar timeout de 30s no LLM do Pollinations)
-      // e se der erro temporário faz 1 tentativa imediata com 'turbo' antes de declarar rate limit
-      const pollinationsModels = ["flux", "turbo"];
-      for (const pModel of pollinationsModels) {
+      // Helper: Fallback gratuito via AI Horde (sai logo se a fila exceder 35s para não bloquear o utilizador)
+      const generateViaAiHorde = async (promptText: string, allowNsfw: boolean): Promise<Buffer | null> => {
         try {
-          const seed = Math.floor(Math.random() * 1000000);
-          const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(finalImagePrompt)}?width=1024&height=1024&model=${pModel}&nologo=true&seed=${seed}`;
-          const imgRes = await fetch(pollinationsUrl, {
+          const initRes = await fetch("https://aihorde.net/api/v2/generate/async", {
+            method: "POST",
             headers: {
-              "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TickleAI/2.0",
+              "Content-Type": "application/json",
+              apikey: "0000000000",
+              "Client-Agent": "TickleAI:2.0:seivane",
+            },
+            signal: AbortSignal.timeout(8000),
+            body: JSON.stringify({
+              prompt: `${promptText}, photorealistic, masterpiece, 8k, detailed`,
+              params: {
+                width: 512,
+                height: 512,
+                steps: 20,
+                cfg_scale: 7,
+              },
+              nsfw: allowNsfw,
+              censor_nsfw: !allowNsfw,
+            }),
+          });
+          const initData = await initRes.json();
+          if (!initRes.ok || !initData?.id) return null;
+
+          for (let attempt = 0; attempt < 12; attempt++) {
+            await new Promise((r) => setTimeout(r, 2000));
+            const statusRes = await fetch(
+              `https://aihorde.net/api/v2/generate/status/${initData.id}`,
+              { signal: AbortSignal.timeout(6000) }
+            );
+            const statusData = await statusRes.json();
+            if (statusData?.done && statusData?.generations?.[0]?.img) {
+              const imgUrl: string = statusData.generations[0].img;
+              if (imgUrl.startsWith("http")) {
+                const fileRes = await fetch(imgUrl, { signal: AbortSignal.timeout(10000) });
+                if (fileRes.ok) {
+                  const ct = fileRes.headers.get("content-type") || "image/webp";
+                  imgMimeType = ct.includes("png")
+                    ? "image/png"
+                    : ct.includes("webp")
+                      ? "image/webp"
+                      : "image/jpeg";
+                  imgExt = imgMimeType === "image/png" ? "png" : imgMimeType === "image/webp" ? "webp" : "jpg";
+                  return Buffer.from(await fileRes.arrayBuffer());
+                }
+              } else {
+                imgMimeType = "image/webp";
+                imgExt = "webp";
+                return Buffer.from(imgUrl, "base64");
+              }
+            }
+            // Se a fila gratuita do AI Horde tiver espera > 45s (ex: 1500s), aborta logo em vez de ficar preso
+            if (statusData?.faulted || (attempt >= 1 && typeof statusData?.wait_time === "number" && statusData.wait_time > 45)) {
+              break;
+            }
+          }
+        } catch {
+          // Ignora e devolve null se falhar
+        }
+        return null;
+      };
+
+      const seed = Math.floor(Math.random() * 1000000);
+
+      // 1ª Tentativa: Nova API oficial Pollinations (gen.pollinations.ai) se POLLINATIONS_API_KEY estiver configurada
+      if (env.POLLINATIONS_API_KEY) {
+        try {
+          const genUrl = `https://gen.pollinations.ai/image/${encodeURIComponent(finalImagePrompt)}?model=flux&width=1024&height=1024&nologo=true&seed=${seed}`;
+          const imgRes = await fetch(genUrl, {
+            headers: {
+              Authorization: `Bearer ${env.POLLINATIONS_API_KEY}`,
+              "User-Agent": "TickleAI/2.0",
             },
             signal: AbortSignal.timeout(25000),
           });
           const contentType = imgRes.headers.get("content-type") || "";
-
           if (imgRes.ok && contentType.includes("image")) {
-            const arrayBuffer = await imgRes.arrayBuffer();
-            imgBuffer = Buffer.from(arrayBuffer);
-            imageRateLimited = false;
-            break;
-          } else {
-            imageRateLimited = true;
+            imgBuffer = Buffer.from(await imgRes.arrayBuffer());
           }
         } catch {
-          imageRateLimited = true;
+          // Segue para fallback abaixo
         }
+      }
+
+      // 2ª Tentativa: Pollinations gratuito (usa model=turbo primeiro porque o Classic API bloqueia menos o turbo que o flux)
+      if (!imgBuffer) {
+        const classicModels = ["turbo", "flux"];
+        for (const pModel of classicModels) {
+          try {
+            const pollinationsUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(finalImagePrompt)}?width=768&height=768&model=${pModel}&nologo=true&seed=${seed}`;
+            const imgRes = await fetch(pollinationsUrl, {
+              headers: {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) TickleAI/2.0",
+              },
+              signal: AbortSignal.timeout(20000),
+            });
+            const contentType = imgRes.headers.get("content-type") || "";
+
+            if (imgRes.ok && contentType.includes("image")) {
+              imgBuffer = Buffer.from(await imgRes.arrayBuffer());
+              hitCooldown45s = false;
+              break;
+            }
+            if (imgRes.status === 402 || imgRes.status === 429) {
+              // Limite real de 45s por IP atingido — não insistir no Pollinations
+              hitCooldown45s = true;
+              break;
+            }
+          } catch {
+            // Tenta o próximo modelo
+          }
+        }
+      }
+
+      // 3ª Tentativa Automática: Fallback gratuito AI Horde (se a fila estiver curta)
+      if (!imgBuffer) {
+        imgBuffer = await generateViaAiHorde(finalImagePrompt, mode === "atrevido");
       }
 
       if (imgBuffer) {
         imageRateLimited = false;
-        const base64Fallback = `data:image/jpeg;base64,${imgBuffer.toString("base64")}`;
-        const aiFileName = `${crypto.randomUUID()}.jpg`;
+        const base64Fallback = `data:${imgMimeType};base64,${imgBuffer.toString("base64")}`;
+        const aiFileName = `${crypto.randomUUID()}.${imgExt}`;
         const aiFilePath = `${user.id}/${aiFileName}`;
 
         const { error: aiUploadErr } = await supabase.storage
           .from("chat_images")
-          .upload(aiFilePath, imgBuffer, { contentType: "image/jpeg" });
+          .upload(aiFilePath, imgBuffer, { contentType: imgMimeType });
 
         if (!aiUploadErr) {
           aiImageStoragePath = aiFilePath;
@@ -538,10 +633,11 @@ export async function POST(req: NextRequest) {
         } else {
           generatedImageUrl = base64Fallback;
         }
-      } else if (imageRateLimited) {
-        // Nunca deixar uma mensagem a dizer "Aqui vai uma imagem:" sem imagem visível!
-        aiResponseText =
-          "⏳ Aguarda **45 segundos** antes de pedires uma nova imagem (limite do gerador gratuito: 1 imagem a cada 45 segundos).";
+      } else {
+        imageRateLimited = hitCooldown45s;
+        aiResponseText = hitCooldown45s
+          ? "⏳ Aguarda **45 segundos** antes de pedires uma nova imagem (limite do gerador gratuito: 1 imagem a cada 45 segundos)."
+          : "⚠️ O servidor gratuito de geração de imagens está temporariamente sobrecarregado. Tenta novamente dentro de alguns segundos.";
       }
     }
 
