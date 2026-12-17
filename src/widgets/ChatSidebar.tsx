@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/shared/api/supabaseBrowser";
+import { broadcastLogout } from "@/features/auth/useIdleTimeout";
 
 interface ChatSidebarProps {
   chats: IChat[];
@@ -84,6 +85,7 @@ export function ChatSidebar({
     try {
       const supabase = createClient();
       await supabase.auth.signOut();
+      broadcastLogout();
       clearChat();
       clearUser();
       router.push("/login");

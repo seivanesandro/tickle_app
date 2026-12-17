@@ -19,6 +19,7 @@ import type { PollinationsStatus } from "@/shared/api/supabaseAdmin";
 import { deleteUserByAdmin, resetPollinationsApiByAdmin } from "@/features/admin/actions";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { useIdleTimeout } from "@/features/auth/useIdleTimeout";
 
 interface AdminClientProps {
   currentAdminId: string;
@@ -36,6 +37,9 @@ export function AdminClient({
   hasPollinationsKey,
 }: AdminClientProps) {
   const router = useRouter();
+
+  // Logout automático após 30 minutos de inatividade (também em /admin)
+  useIdleTimeout(30);
   const [users, setUsers] = useState<IUser[]>(initialUsers);
   const [pollinations, setPollinations] = useState<PollinationsStatus>(
     initialPollinationsStatus

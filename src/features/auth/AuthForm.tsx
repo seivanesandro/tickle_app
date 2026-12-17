@@ -7,6 +7,7 @@ import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { toast } from "sonner";
 import { createClient } from "@/shared/api/supabaseBrowser";
+import { touchLastActivity } from "@/features/auth/useIdleTimeout";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -62,8 +63,12 @@ export function AuthForm() {
           return;
         }
 
+        // Reinicia o relógio de inatividade: evita que um timestamp antigo
+        // (de uma sessão anterior) expulse o utilizador logo ao entrar em /chat.
+        touchLastActivity();
         toast.success("Successfully logged in!");
         router.push("/chat");
+        router.refresh();
       } else {
         if (!data.confirmPassword || data.confirmPassword.length < 6) {
           setError("confirmPassword", {
