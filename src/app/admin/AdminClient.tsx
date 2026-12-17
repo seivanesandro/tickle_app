@@ -5,9 +5,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { IUser } from "@/entities/user/model/types";
-import type { IAdminReport } from "@/features/admin/model/types";
+import type { IAdminReport, IAdminVipRequest } from "@/features/admin/model/types";
 import type { PollinationsStatus } from "@/shared/api/supabaseAdmin";
 import {
+  decideVipRequestByAdmin,
+  deleteVipRequestByAdmin,
   deleteReportByAdmin,
   deleteUserByAdmin,
   markReportReviewedByAdmin,
@@ -23,6 +25,7 @@ import {
 } from "@/features/admin/ui/AdminStatCards";
 import { UsersTable } from "@/features/admin/ui/UsersTable";
 import { ReportsTable } from "@/features/admin/ui/ReportsTable";
+import { VipRequestsTable } from "@/features/admin/ui/VipRequestsTable";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { useIdleTimeout } from "@/features/auth/useIdleTimeout";
@@ -31,6 +34,7 @@ interface AdminClientProps {
   currentAdminId: string;
   initialUsers: IUser[];
   initialReports: IAdminReport[];
+  initialVipRequests: IAdminVipRequest[];
   dailyLimit: number;
   initialPollinationsStatus: PollinationsStatus;
   hasPollinationsKey: boolean;
@@ -40,6 +44,7 @@ export function AdminClient({
   currentAdminId,
   initialUsers,
   initialReports,
+  initialVipRequests,
   dailyLimit,
   initialPollinationsStatus,
   hasPollinationsKey,
@@ -57,6 +62,8 @@ export function AdminClient({
   const [togglingVipUserId, setTogglingVipUserId] = useState<string | null>(null);
   const [reports, setReports] = useState<IAdminReport[]>(initialReports);
   const [busyReportId, setBusyReportId] = useState<string | null>(null);
+  const [vipRequests, setVipRequests] = useState<IAdminVipRequest[]>(initialVipRequests);
+  const [busyVipRequestId, setBusyVipRequestId] = useState<string | null>(null);
 
   const todayUtc = new Date().toISOString().slice(0, 10);
   const stats = computeAdminStats(users, todayUtc);
@@ -116,6 +123,11 @@ export function AdminClient({
       if (res.success && res.vip) {
         const vip = res.vip;
         setUsers((prev) => prev.map((u) => (u.id === targetUser.id ? { ...u, ...vip } : u)));
+        if (makeVip) {
+          setVipRequests((prev) =>
+            prev.map((r) => (r.user_id === targetUser.id && r.status === "pending" ? { ...r, status: "approved" } : r))
+          );
+        }
         toast.success(makeVip ? "VIP ativado!" : "VIP removido", {
           description: makeVip
             ? `${targetUser.email} tem VIP durante 30 dias.`
@@ -166,6 +178,50 @@ export function AdminClient({
     }
   }
 
+  async function handleDecideVipRequest(request: IAdminVipRequest, approve: boolean) {
+    setBusyVipRequestId(request.id);
+    try {
+      const res = await decideVipRequestByAdmin(request.id, approve);
+      if (res.success) {
+        if (approve && res.vip) {
+          const vip = res.vip;
+          setUsers((prev) => prev.map((u) => (u.id === request.user_id ? { ...u, ...vip } : u)));
+          setVipRequests((prev) =>
+            prev.map((r) => (r.user_id === request.user_id && r.status === "pending" ? { ...r, status: "approved" } : r))
+          );
+          toast.success("VIP ativado!", { description: `${request.user_email ?? "O utilizador"} tem VIP durante 30 dias.` });
+        } else {
+          setVipRequests((prev) => prev.map((r) => (r.id === request.id ? { ...r, status: "rejected" } : r)));
+          toast.success("Pedido recusado.");
+        }
+        router.refresh();
+      } else {
+        toast.error("Erro ao decidir o pedido", { description: res.error });
+      }
+    } catch {
+      toast.error("Erro de ligação ao servidor.");
+    } finally {
+      setBusyVipRequestId(null);
+    }
+  }
+
+  async function handleDeleteVipRequest(request: IAdminVipRequest) {
+    setBusyVipRequestId(request.id);
+    try {
+      const res = await deleteVipRequestByAdmin(request.id);
+      if (res.success) {
+        setVipRequests((prev) => prev.filter((r) => r.id !== request.id));
+        toast.success("Pedido apagado.");
+      } else {
+        toast.error("Erro ao apagar o pedido", { description: res.error });
+      }
+    } catch {
+      toast.error("Erro de ligação ao servidor.");
+    } finally {
+      setBusyVipRequestId(null);
+    }
+  }
+
   return (
     <div className="min-h-[100dvh] w-full bg-background text-foreground flex flex-col font-sans">
       {/* HEADER */}
@@ -211,6 +267,14 @@ export function AdminClient({
             monthlyRevenueEur={stats.monthlyRevenueEur}
           />
         </div>
+
+        {/* PEDIDOS DE VIP (página /vip): o admin ativa ou recusa */}
+        <VipRequestsTable
+          requests={vipRequests}
+          busyRequestId={busyVipRequestId}
+          onDecide={handleDecideVipRequest}
+          onDelete={handleDeleteVipRequest}
+        />
 
         {/* TABELA DE UTILIZADORES */}
         <UsersTable

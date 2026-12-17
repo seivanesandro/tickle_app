@@ -9,7 +9,7 @@ import {
 import { env } from "@/shared/config/env";
 import { AdminClient } from "./AdminClient";
 import { IUser } from "@/entities/user/model/types";
-import type { IAdminReport } from "@/features/admin/model/types";
+import type { IAdminReport, IAdminVipRequest } from "@/features/admin/model/types";
 
 export const dynamic = "force-dynamic";
 export const fetchCache = "force-no-store";
@@ -44,7 +44,7 @@ export default async function AdminPage() {
   await resetExpiredDailyCounts();
 
   // 4. Obter todos os utilizadores registados e estado da API Pollinations em paralelo
-  const [{ data: allUsersData }, pollinationsStatus, { data: reportsData }] = await Promise.all([
+  const [{ data: allUsersData }, pollinationsStatus, { data: reportsData }, { data: vipRequestsData }] = await Promise.all([
     supabaseAdmin
       .from("users")
       .select(
@@ -57,6 +57,12 @@ export default async function AdminPage() {
       .from("reports")
       .select("id, message_id, chat_mode, message_content, status, created_at, users(email)")
       .order("status", { ascending: true })
+      .order("created_at", { ascending: false })
+      .limit(100),
+    // Pedidos de VIP (página /vip), os mais recentes primeiro
+    supabaseAdmin
+      .from("vip_requests")
+      .select("id, user_id, message, status, created_at, users(email)")
       .order("created_at", { ascending: false })
       .limit(100),
   ]);
@@ -72,11 +78,24 @@ export default async function AdminPage() {
     reporter_email: (r.users as unknown as { email: string } | null)?.email ?? null,
   }));
 
+  // Pendentes primeiro, depois os já decididos (cada grupo do mais recente para o mais antigo)
+  const vipRequests: IAdminVipRequest[] = (vipRequestsData || [])
+    .map((r) => ({
+      id: r.id,
+      user_id: r.user_id,
+      message: r.message,
+      status: r.status,
+      created_at: r.created_at,
+      user_email: (r.users as unknown as { email: string } | null)?.email ?? null,
+    }))
+    .sort((a, b) => Number(b.status === "pending") - Number(a.status === "pending"));
+
   return (
     <AdminClient
       currentAdminId={user.id}
       initialUsers={allUsers}
       initialReports={reports}
+      initialVipRequests={vipRequests}
       dailyLimit={GLOBAL_DAILY_FREE_LIMIT}
       initialPollinationsStatus={pollinationsStatus}
       hasPollinationsKey={Boolean(env.POLLINATIONS_API_KEY)}

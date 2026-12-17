@@ -77,6 +77,7 @@ export default async function PrivacyPage() {
             <li><strong>Images:</strong> photos you upload and images generated for you, stored in private storage that only your account can access.</li>
             <li><strong>Usage data:</strong> message counters used for daily limits, your plan (Free or VIP) and its end date.</li>
             <li><strong>Reports:</strong> when you report an AI reply, we keep a copy of that reply so it can be reviewed.</li>
+            <li><strong>VIP requests:</strong> when you request VIP, we keep the request and the optional message you write.</li>
           </ul>
 
           <p className="font-semibold text-foreground">How we use it</p>

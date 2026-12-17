@@ -1,7 +1,7 @@
 "use client";
 
+import Link from "next/link";
 import { Crown } from "lucide-react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -30,7 +30,11 @@ const BENEFITS = [
   "🔒 Private, discreet and cancel anytime",
 ];
 
-/** Janela "Torna-te Tickle VIP" (Tarefa 2.1). Os pagamentos chegam na Fase 3 (Stripe). */
+/**
+ * Janela "Torna-te Tickle VIP" (Tarefa 2.1).
+ * Sem pagamentos online (Stripe suspenso, ver documents/tickle_V_4.0.md): o utilizador pede o VIP na
+ * página /vip e o admin ativa-o (ou recusa) no /admin.
+ */
 export function VipModal({ open, onOpenChange, reason = "saucy_locked" }: VipModalProps) {
   const title =
     reason === "daily_limit" ? "🔓 Daily Free Limit Reached" : "🌶️ Unlock Saucy Mode 18+";
@@ -39,12 +43,6 @@ export function VipModal({ open, onOpenChange, reason = "saucy_locked" }: VipMod
       ? "Today's free messages are used up. With Tickle VIP you can keep chatting."
       : "Saucy Mode is exclusive to Tickle VIP subscribers.";
 
-  function handleSubscribe() {
-    // TODO(Fase 3): chamar POST /api/stripe/checkout e redirecionar para o Stripe.
-    toast.info("Payments coming soon", {
-      description: "For now, VIP is activated by the administrator.",
-    });
-  }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -68,11 +66,17 @@ export function VipModal({ open, onOpenChange, reason = "saucy_locked" }: VipMod
           <span className="text-muted-foreground"> / month</span>
         </p>
 
-        <DialogFooter className="sm:justify-center">
-          <Button className="w-full font-bold" size="lg" onClick={handleSubscribe}>
-            <Crown className="mr-2 h-4 w-4" />
-            Subscribe to Tickle VIP — {PRICE_LABEL}/month
+        <DialogFooter className="flex-col gap-2 sm:flex-col sm:justify-center">
+          <Button asChild className="w-full font-bold" size="lg">
+            <Link href="/vip" onClick={() => onOpenChange(false)}>
+              <Crown className="mr-2 h-4 w-4" />
+              Request VIP
+            </Link>
           </Button>
+          <p className="text-center text-xs text-muted-foreground">
+            Online payments aren&apos;t available yet. Send a VIP request and we&apos;ll activate VIP on your
+            account.
+          </p>
         </DialogFooter>
       </DialogContent>
     </Dialog>

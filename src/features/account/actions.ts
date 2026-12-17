@@ -30,7 +30,7 @@ export async function deleteMyAccount(): Promise<{ success: boolean; error?: str
     const result = await deleteUserAccountData(user.id);
     if (!result.success) {
       console.error("Erro ao apagar a própria conta:", result.error);
-      return { success: false, error: "Could not delete your account. Please try again or contact support." };
+      return { success: false, error: "Could not delete your account. Please try again later." };
     }
 
     // Limpar os cookies de sessão (a conta já não existe; ignorar erros do pedido ao Auth)

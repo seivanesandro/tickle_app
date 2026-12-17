@@ -152,21 +152,7 @@ export async function toggleUserVipByAdmin(targetUserId: string, makeVip: boolea
       return { success: false, error: "A conta admin já tem acesso VIP pelo role." };
     }
 
-    const vipFields: {
-      is_vip: boolean;
-      subscription_provider: SubscriptionProvider;
-      vip_expires_at: string | null;
-    } = makeVip
-      ? {
-          is_vip: true,
-          subscription_provider: "manual_admin",
-          vip_expires_at: new Date(Date.now() + VIP_MANUAL_DURATION_DAYS * 24 * 60 * 60 * 1000).toISOString(),
-        }
-      : {
-          is_vip: false,
-          subscription_provider: "none",
-          vip_expires_at: null,
-        };
+    const vipFields = buildManualVipFields(makeVip);
 
     const { error: updateError } = await supabaseAdmin
       .from("users")
@@ -177,10 +163,107 @@ export async function toggleUserVipByAdmin(targetUserId: string, makeVip: boolea
       return { success: false, error: `Erro ao atualizar o VIP: ${updateError.message}` };
     }
 
+    // VIP ativado diretamente na tabela de utilizadores: os pedidos pendentes desse utilizador ficam aprovados
+    if (makeVip) {
+      await supabaseAdmin
+        .from("vip_requests")
+        .update({ status: "approved", reviewed_at: new Date().toISOString() })
+        .eq("user_id", targetUserId)
+        .eq("status", "pending");
+    }
+
     revalidatePath("/admin");
     revalidatePath("/chat");
     return { success: true, vip: vipFields };
   } catch {
     return { success: false, error: "Erro interno ao atualizar o VIP." };
+  }
+}
+
+/** Campos do VIP manual: ativo 30 dias ('manual_admin') ou desligado. */
+function buildManualVipFields(makeVip: boolean): {
+  is_vip: boolean;
+  subscription_provider: SubscriptionProvider;
+  vip_expires_at: string | null;
+} {
+  return makeVip
+    ? {
+        is_vip: true,
+        subscription_provider: "manual_admin",
+        vip_expires_at: new Date(Date.now() + VIP_MANUAL_DURATION_DAYS * 24 * 60 * 60 * 1000).toISOString(),
+      }
+    : { is_vip: false, subscription_provider: "none", vip_expires_at: null };
+}
+
+/**
+ * Decide um pedido de VIP: aprovar (ativa o VIP 30 dias) ou recusar.
+ * Ao aprovar, todos os pedidos pendentes desse utilizador ficam aprovados.
+ */
+export async function decideVipRequestByAdmin(requestId: string, approve: boolean) {
+  try {
+    if (!requestId) return { success: false, error: "ID de pedido inválido." };
+
+    const check = await requireAdmin();
+    if (!check.ok) return { success: false, error: check.error };
+    const { supabaseAdmin } = check;
+
+    const { data: request } = await supabaseAdmin
+      .from("vip_requests")
+      .select("id, user_id, status")
+      .eq("id", requestId)
+      .single();
+    if (!request) return { success: false, error: "Pedido não encontrado." };
+    if (request.status !== "pending") return { success: false, error: "Este pedido já foi decidido." };
+
+    const reviewed = { reviewed_at: new Date().toISOString() };
+
+    if (!approve) {
+      const { error } = await supabaseAdmin
+        .from("vip_requests")
+        .update({ status: "rejected", ...reviewed })
+        .eq("id", requestId);
+      if (error) return { success: false, error: `Erro ao recusar o pedido: ${error.message}` };
+      revalidatePath("/admin");
+      return { success: true, userId: request.user_id };
+    }
+
+    const vipFields = buildManualVipFields(true);
+    const { error: updateError } = await supabaseAdmin
+      .from("users")
+      .update(vipFields)
+      .eq("id", request.user_id)
+      .eq("role", "user");
+    if (updateError) return { success: false, error: `Erro ao ativar o VIP: ${updateError.message}` };
+
+    await supabaseAdmin
+      .from("vip_requests")
+      .update({ status: "approved", ...reviewed })
+      .eq("user_id", request.user_id)
+      .eq("status", "pending");
+
+    revalidatePath("/admin");
+    revalidatePath("/chat");
+    return { success: true, userId: request.user_id, vip: vipFields };
+  } catch {
+    return { success: false, error: "Erro interno ao decidir o pedido." };
+  }
+}
+
+/** Apaga um pedido de VIP de vez (não mexe no VIP do utilizador). */
+export async function deleteVipRequestByAdmin(requestId: string) {
+  try {
+    if (!requestId) return { success: false, error: "ID de pedido inválido." };
+
+    const check = await requireAdmin();
+    if (!check.ok) return { success: false, error: check.error };
+
+    const { error } = await check.supabaseAdmin.from("vip_requests").delete().eq("id", requestId);
+
+    if (error) return { success: false, error: `Erro ao apagar o pedido: ${error.message}` };
+
+    revalidatePath("/admin");
+    return { success: true };
+  } catch {
+    return { success: false, error: "Erro interno ao apagar o pedido." };
   }
 }
