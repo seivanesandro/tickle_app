@@ -18,16 +18,16 @@ export default function GlobalError({
   return (
     <div className="flex h-screen w-full flex-col items-center justify-center bg-background text-foreground p-4">
       <div className="max-w-md w-full bg-card border border-border p-6 rounded-xl shadow-lg text-center space-y-4">
-        <h2 className="text-xl font-bold text-destructive">Algo correu mal!</h2>
+        <h2 className="text-xl font-bold text-destructive">Something went wrong!</h2>
         <p className="text-sm text-muted-foreground break-words">
-          {error.message || "Erro desconhecido ao carregar a página."}
+          {error.message || "Unknown error while loading the page."}
         </p>
         <p className="text-xs text-muted-foreground/50 break-all bg-muted p-2 rounded">
           {error.stack}
         </p>
         <div className="pt-4">
           <Button onClick={() => reset()} className="w-full">
-            Tentar Novamente
+            Try Again
           </Button>
         </div>
       </div>

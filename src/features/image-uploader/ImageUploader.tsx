@@ -59,7 +59,7 @@ export function ImageUploader({ imageBase64, onImageSelected, disabled }: ImageU
         // Se o PC não tiver webcam ou o utilizador negar permissão no browser, abre o seletor nativo
         setCameraModalOpen(false);
         stopCameraStream();
-        toast.info("A abrir câmara/seletor do dispositivo...");
+        toast.info("Opening camera / device picker...");
         nativeCameraInputRef.current?.click();
       }
     },
@@ -159,8 +159,8 @@ export function ImageUploader({ imageBase64, onImageSelected, disabled }: ImageU
 
     const MAX_SIZE = 20 * 1024 * 1024;
     if (file.size > MAX_SIZE) {
-      toast.error("Imagem demasiado grande", {
-        description: "A imagem excede o limite máximo de 20MB suportado.",
+      toast.error("Image too large", {
+        description: "The image exceeds the maximum supported size of 20MB.",
       });
       if (fileInputRef.current) fileInputRef.current.value = "";
       if (nativeCameraInputRef.current) nativeCameraInputRef.current.value = "";
@@ -231,7 +231,7 @@ export function ImageUploader({ imageBase64, onImageSelected, disabled }: ImageU
               size="icon"
               className="text-muted-foreground hover:text-primary transition-colors"
               disabled={disabled}
-              title="Anexar imagem ou tirar foto"
+              title="Attach image or take a photo"
             >
               <ImageIcon className="h-5 w-5" />
             </Button>
@@ -253,7 +253,7 @@ export function ImageUploader({ imageBase64, onImageSelected, disabled }: ImageU
                 className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-primary/15 hover:text-primary transition-colors cursor-pointer"
               >
                 <FolderOpen className="h-4 w-4 text-primary" />
-                <span>Galeria / Dispositivo</span>
+                <span>Gallery / Device</span>
               </button>
 
               <button
@@ -262,7 +262,7 @@ export function ImageUploader({ imageBase64, onImageSelected, disabled }: ImageU
                 className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-primary/15 hover:text-primary transition-colors cursor-pointer"
               >
                 <Camera className="h-4 w-4 text-primary" />
-                <span>Tirar Foto (Câmara)</span>
+                <span>Take Photo (Camera)</span>
               </button>
             </PopoverPrimitive.Content>
           </PopoverPrimitive.Portal>
@@ -290,13 +290,13 @@ export function ImageUploader({ imageBase64, onImageSelected, disabled }: ImageU
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div className="flex items-center gap-2">
                 <Camera className="h-4 w-4 text-primary" />
-                <span className="text-sm font-semibold">Câmara Tickle AI</span>
+                <span className="text-sm font-semibold">Tickle AI Camera</span>
               </div>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
                   onClick={handleSwitchCamera}
-                  title="Alternar Câmara (Frontal / Traseira)"
+                  title="Switch Camera (Front / Back)"
                   className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-primary transition-colors cursor-pointer"
                 >
                   <RefreshCw className="h-4 w-4" />
@@ -304,7 +304,7 @@ export function ImageUploader({ imageBase64, onImageSelected, disabled }: ImageU
                 <DialogPrimitive.Close asChild>
                   <button
                     type="button"
-                    title="Fechar Câmara"
+                    title="Close Camera"
                     className="rounded-lg p-1.5 text-muted-foreground hover:bg-red-500/20 hover:text-red-400 transition-colors cursor-pointer"
                   >
                     <X className="h-4 w-4" />

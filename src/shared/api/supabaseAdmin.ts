@@ -1,7 +1,8 @@
 import { createClient as createSupabaseClient } from "@supabase/supabase-js";
 import { env } from "@/shared/config/env";
 
-export const GLOBAL_DAILY_FREE_LIMIT = 50;
+// Definido em entities/user/model/vip.ts para poder ser usado também no browser.
+export { GLOBAL_DAILY_FREE_LIMIT } from "@/entities/user/model/vip";
 export const POLLINATIONS_DAILY_IMAGE_LIMIT = 25; // Limite diário da chave Pollinations (renova às 00:00 UTC)
 const POLLINATIONS_STATUS_PATH = "_system/pollinations_status.json";
 
@@ -29,8 +30,43 @@ export function createAdminClient() {
 }
 
 /**
+ * Apaga uma conta de vez: imagens no Storage, perfil em public.users (CASCADE de chats, messages,
+ * message_images, notifications e reports) e a conta de autenticação em auth.users.
+ * Usado pelo admin (/admin) e pelo próprio utilizador ("Delete my account").
+ * Quem chama tem de validar antes as permissões.
+ */
+export async function deleteUserAccountData(userId: string): Promise<{ success: boolean; error?: string }> {
+  const supabaseAdmin = createAdminClient();
+
+  // 1. Imagens no bucket privado 'chat_images' (pasta {userId}/), em lotes de 1000
+  for (let i = 0; i < 50; i++) {
+    const { data: files } = await supabaseAdmin.storage.from("chat_images").list(userId, { limit: 1000 });
+    if (!files || files.length === 0) break;
+    const { error: removeError } = await supabaseAdmin.storage
+      .from("chat_images")
+      .remove(files.map((f) => `${userId}/${f.name}`));
+    if (removeError) break;
+  }
+
+  // 2. Perfil (faz CASCADE dos dados ligados)
+  const { error: deletePublicError } = await supabaseAdmin.from("users").delete().eq("id", userId);
+  if (deletePublicError) {
+    return { success: false, error: deletePublicError.message };
+  }
+
+  // 3. Conta de autenticação
+  const { error: deleteAuthError } = await supabaseAdmin.auth.admin.deleteUser(userId);
+  if (deleteAuthError) {
+    return { success: false, error: `auth: ${deleteAuthError.message}` };
+  }
+
+  return { success: true };
+}
+
+/**
  * Garante que todas as linhas de public.users de dias anteriores (last_message_date < hoje UTC)
  * ficam com daily_message_count = 0 e last_message_date = hoje UTC na Base de Dados.
+ * Também desliga o VIP dos utilizadores (role = 'user') cuja subscrição já expirou.
  */
 export async function resetExpiredDailyCounts(): Promise<string> {
   const supabaseAdmin = createAdminClient();
@@ -41,12 +77,27 @@ export async function resetExpiredDailyCounts(): Promise<string> {
     .update({ daily_message_count: 0, last_message_date: todayUtc })
     .lt("last_message_date", todayUtc);
 
+  // Desativar VIPs expirados. vip_expires_at = null significa "sem data de fim",
+  // e o .lt() ignora automaticamente essas linhas.
+  const { error: vipError } = await supabaseAdmin
+    .from("users")
+    .update({ is_vip: false, subscription_provider: "none" })
+    .eq("role", "user")
+    .eq("is_vip", true)
+    .lt("vip_expires_at", new Date().toISOString());
+
+  if (vipError) {
+    console.error("Erro ao desativar VIPs expirados:", vipError);
+  }
+
   return todayUtc;
 }
 
 /**
- * Devolve o total global de mensagens enviadas HOJE (UTC) por todos os utilizadores juntos,
+ * Devolve o total global de mensagens enviadas HOJE (UTC) pelos utilizadores GRÁTIS juntos,
  * após garantir o reset automático a 0 caso o dia tenha mudado às 00:00 UTC.
+ * As mensagens de admin e de VIPs não gastam a quota gratuita (os VIPs têm limite próprio).
+ * VIPs expirados já foram passados a is_vip = false pelo resetExpiredDailyCounts.
  */
 export async function getGlobalDailyMessageCount(): Promise<number> {
   const supabaseAdmin = createAdminClient();
@@ -55,7 +106,9 @@ export async function getGlobalDailyMessageCount(): Promise<number> {
   const { data, error } = await supabaseAdmin
     .from("users")
     .select("daily_message_count, last_message_date")
-    .eq("last_message_date", todayUtc);
+    .eq("last_message_date", todayUtc)
+    .eq("role", "user")
+    .eq("is_vip", false);
 
   if (error || !data) {
     console.error("Erro ao obter contagem diária global:", error);

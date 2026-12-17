@@ -3,15 +3,20 @@
 import ReactMarkdown from "react-markdown";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { ImageViewer } from "@/features/image-viewer/ImageViewer";
+import { ReportMessageButton } from "@/features/report-message/ReportMessageButton";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Aceitar partial para nÃ£o quebrar a tipagem do temp message enquanto nÃ£o ligamos a BD
 interface MessageBubbleProps {
-  message: { role: string; content: string | null };
+  message: { id?: string; role: string; content: string | null };
   imageUrl?: string;
 }
 
 export function MessageBubble({ message, imageUrl }: MessageBubbleProps) {
   const isUser = message.role === "user";
+  // Só respostas da IA já gravadas na BD (id UUID) podem ser denunciadas
+  const canReport = message.role === "assistant" && Boolean(message.id && UUID_REGEX.test(message.id));
 
   return (
     <div className={`flex w-full ${isUser ? "justify-end" : "justify-start"} mb-6`}>
@@ -36,7 +41,7 @@ export function MessageBubble({ message, imageUrl }: MessageBubbleProps) {
         >
           {imageUrl && (
             <div className="mb-1">
-              <ImageViewer src={imageUrl} alt="Imagem carregada" />
+              <ImageViewer src={imageUrl} alt="Uploaded image" />
             </div>
           )}
 
@@ -46,7 +51,7 @@ export function MessageBubble({ message, imageUrl }: MessageBubbleProps) {
                 components={{
                   img: ({ src, alt }) =>
                     typeof src === "string" ? (
-                      <ImageViewer src={src} alt={alt || "Imagem"} />
+                      <ImageViewer src={src} alt={alt || "Image"} />
                     ) : null,
                 }}
               >
@@ -54,6 +59,8 @@ export function MessageBubble({ message, imageUrl }: MessageBubbleProps) {
               </ReactMarkdown>
             </div>
           )}
+
+          {canReport && <ReportMessageButton messageId={message.id as string} />}
         </div>
       </div>
     </div>

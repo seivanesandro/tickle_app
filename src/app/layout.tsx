@@ -13,7 +13,7 @@ const roboto = Roboto({
 export const metadata: Metadata = {
   metadataBase: new URL("https://tickle-ai.vercel.app"),
   title: "Tickle AI",
-  description: "Tickle AI - Conversas inteligentes sem filtros",
+  description: "Tickle AI - Smart conversations without filters",
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
@@ -22,7 +22,7 @@ export const metadata: Metadata = {
   },
   openGraph: {
     title: "Tickle AI",
-    description: "Tickle AI - Conversas inteligentes sem filtros",
+    description: "Tickle AI - Smart conversations without filters",
     url: "https://tickle-ai.vercel.app",
     siteName: "Tickle AI",
     images: [
@@ -39,7 +39,7 @@ export const metadata: Metadata = {
   twitter: {
     card: "summary_large_image",
     title: "Tickle AI",
-    description: "Tickle AI - Conversas inteligentes sem filtros",
+    description: "Tickle AI - Smart conversations without filters",
     images: ["https://tickle-ai.vercel.app/logo.png"],
   },
 };

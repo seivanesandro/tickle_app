@@ -14,6 +14,8 @@ import { MessageBubble } from "@/widgets/MessageBubble";
 import { Loader2, Menu, Lock } from "lucide-react";
 import { IChat, IMessage } from "@/entities/chat/model/types";
 import { IUser } from "@/entities/user/model/types";
+import { DEFAULT_VIP_DAILY_LIMIT, hasVipAccess } from "@/entities/user/model/vip";
+import { VipModal, type VipModalReason } from "@/features/vip-paywall/VipModal";
 import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -43,8 +45,16 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
   const [isDailyLimitReached, setIsDailyLimitReached] = useState<boolean>(initialDailyLimitReached);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [selectedMode, setSelectedMode] = useState<"intelectual" | "profissional" | "atrevido">("intelectual");
+  const [vipModal, setVipModal] = useState<{ open: boolean; reason: VipModalReason }>({
+    open: false,
+    reason: "saucy_locked",
+  });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const justCreatedChatIdRef = useRef<string | null>(null);
+
+  // Modo Atrevido só para VIP ativo ou admin (o servidor faz a mesma verificação)
+  const canUseSaucy = hasVipAccess(currentUser);
+  const openVipModal = (reason: VipModalReason) => setVipModal({ open: true, reason });
 
   // Inicializar Zustand stores no Client sempre sincronizado com os dados frescos do servidor
   useEffect(() => {
@@ -122,6 +132,13 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
     let currentChatId = activeChat?.id;
     const currentMode = activeChat?.mode || selectedMode;
 
+    // Modo Atrevido só para VIP/admin: abre a janela VIP, sem criar conversa nem chamar o servidor
+    if (currentMode === "atrevido" && !canUseSaucy) {
+      openVipModal("saucy_locked");
+      setIsSending(false);
+      return;
+    }
+
     // 1. UI Otimista: mostra a mensagem do utilizador IMEDIATAMENTE (sem esperar pela Base de Dados)
     const tempId = Date.now().toString();
     const uiChatId = currentChatId || "temp-chat";
@@ -139,12 +156,19 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
       const autoTitle = content?.trim()
         ? content.trim().slice(0, 36) + (content.trim().length > 36 ? "..." : "")
         : "Image Chat";
-      const { success, id, error } = await createChat(currentMode, autoTitle);
-      if (!success || !id) {
-        toast.error("Error creating new chat", { description: error });
+      const result = await createChat(currentMode, autoTitle);
+      if (!result.success || !result.id) {
+        // Retirar a mensagem otimista: a conversa não foi criada
+        setMessages(messages.filter((m) => m.id !== tempId));
+        if (result.vipRequired) {
+          openVipModal("saucy_locked");
+        } else {
+          toast.error("Error creating new chat", { description: result.error });
+        }
         setIsSending(false);
         return;
       }
+      const id = result.id;
       currentChatId = id;
       
       // Adiciona o novo chat à barra lateral subtilmente
@@ -184,14 +208,17 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
       if (!res.ok) {
         // Remover a mensagem otimista caso o envio tenha sido bloqueado (ex: limite diário atingido)
         setMessages(messages.filter((m) => m.id !== tempId));
-        toast.error(
-          res.status === 429 ? "Limite diário atingido" : "AI Error",
-          { description: data.error || "Try again." }
-        );
+        if (res.status === 402 || data?.vipRequired) {
+          openVipModal("saucy_locked");
+        } else {
+          toast.error(res.status === 429 ? "Daily limit reached" : "AI Error", {
+            description: data.error || "Try again.",
+          });
+        }
       } else {
         // Adiciona a resposta real da BD e da IA ÃƒÂ  store
         addMessage({
-          id: (Date.now() + 1).toString(),
+          id: data.messageId || (Date.now() + 1).toString(),
           chat_id: currentChatId as string,
           role: "assistant",
           content: data.content,
@@ -201,12 +228,12 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
 
         if (data.imageRateLimited) {
           const secs = data.cooldownSeconds || 60;
-          toast.warning(`Aguarda ${secs} segundos`, {
-            description: "Limite de geração: 1 imagem por minuto. Tenta novamente daqui a pouco.",
+          toast.warning(`Wait ${secs} seconds`, {
+            description: "Generation limit: 1 image per minute. Try again shortly.",
           });
         } else if (data.imageUrl) {
-          toast.success("Imagem gerada!", {
-            description: "Podes gerar a próxima imagem dentro de 1 minuto.",
+          toast.success("Image generated!", {
+            description: "You can generate the next image in 1 minute.",
           });
         }
       }
@@ -230,6 +257,7 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
           <div className="hidden md:flex h-full border-r">
             <ChatSidebar
               chats={chats}
+              onVipRequired={() => openVipModal("saucy_locked")}
               onUpdateChatMode={(id, mode) =>
                 setChats((prev) => prev.map((c) => (c.id === id ? { ...c, mode } : c)))
               }
@@ -257,7 +285,8 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
                     <ChatSidebar
                       chats={chats}
                       onSelectChat={() => setIsSidebarOpen(false)}
-                      onUpdateChatMode={(id, mode) =>
+                      onVipRequired={() => openVipModal("saucy_locked")}
+              onUpdateChatMode={(id, mode) =>
                         setChats((prev) => prev.map((c) => (c.id === id ? { ...c, mode } : c)))
                       }
                       onDeleteChat={(id) =>
@@ -333,11 +362,17 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
                     ].map((item) => {
                       const activeMode = activeChat?.mode || selectedMode;
                       const isSelected = activeMode === item.id;
+                      const isLocked = item.id === "atrevido" && !canUseSaucy;
                       return (
                         <button
                           key={item.id}
                           type="button"
                           onClick={async () => {
+                            // Utilizador grátis: não muda de modo, abre a janela VIP
+                            if (isLocked) {
+                              openVipModal("saucy_locked");
+                              return;
+                            }
                             setSelectedMode(item.id);
                             if (activeChat) {
                               setActiveChat({ ...activeChat, mode: item.id });
@@ -347,12 +382,18 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
                               await updateChatMode(activeChat.id, item.id);
                             }
                           }}
-                          className={`flex flex-col items-center p-4 rounded-xl border text-center transition-all cursor-pointer ${
+                          className={`relative flex flex-col items-center p-4 rounded-xl border text-center transition-all cursor-pointer ${
                             isSelected
                               ? "border-primary bg-primary/10 shadow-[0_0_15px_rgba(57,255,20,0.2)] scale-[1.02]"
                               : "border-border bg-card/60 hover:border-primary/40 hover:bg-accent/50 opacity-75 hover:opacity-100"
                           }`}
                         >
+                          {isLocked && (
+                            <span className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-md bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold text-primary border border-primary/30">
+                              <Lock className="h-3 w-3" />
+                              VIP
+                            </span>
+                          )}
                           <span className="text-2xl mb-1.5">{item.emoji}</span>
                           <span className={`text-sm font-bold ${isSelected ? "text-primary" : "text-foreground"}`}>
                             {item.title}
@@ -413,11 +454,20 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
 
             <div className="p-4 mx-auto w-full max-w-3xl space-y-3">
               {isDailyLimitReached && (
-                <div className="flex items-center justify-center gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-center text-sm font-medium text-destructive shadow-sm">
-                  <Lock className="h-4 w-4 shrink-0" />
-                  <span>
-                    Chegámos ao limite de mensagens gratuitas de hoje. Volta amanhã para mais mensagens, obrigado!
-                  </span>
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3 text-center text-sm font-medium text-destructive shadow-sm">
+                  <div className="flex items-center gap-2.5">
+                    <Lock className="h-4 w-4 shrink-0" />
+                    <span>
+                      {canUseSaucy
+                        ? `You've reached your daily limit of ${currentUser?.vip_daily_limit || DEFAULT_VIP_DAILY_LIMIT} VIP messages. Come back tomorrow!`
+                        : "We've reached today's free message limit. Come back tomorrow for more messages, thank you!"}
+                    </span>
+                  </div>
+                  {!canUseSaucy && (
+                    <Button size="sm" className="shrink-0 font-bold" onClick={() => openVipModal("daily_limit")}>
+                      🔓 Unlock with Tickle VIP
+                    </Button>
+                  )}
                 </div>
               )}
               <ChatInput 
@@ -429,6 +479,11 @@ export function ChatClient({ initialUser, initialChats, initialDailyLimitReached
           </main>
         </div>
       )}
+      <VipModal
+        open={vipModal.open}
+        reason={vipModal.reason}
+        onOpenChange={(open) => setVipModal((prev) => ({ ...prev, open }))}
+      />
     </ClientOnly>
   );
 }

@@ -1,7 +1,7 @@
 {
  "name": "Tickle",
       "short_name": "Tickle",
-      "description": "Assistente de IA multimodal com personalidades adaptáveis",
+      "description": "Multimodal AI assistant with adaptable personalities",
       "start_url": "/",
       "scope": "/",
       "display": "standalone",

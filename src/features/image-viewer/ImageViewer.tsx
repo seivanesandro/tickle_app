@@ -155,7 +155,7 @@ export function ImageViewer({ src, alt = "Imagem do chat" }: ImageViewerProps) {
               <button
                 type="button"
                 onClick={handleZoomOut}
-                title="Diminuir Zoom (-)"
+                title="Zoom Out (-)"
                 className="rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-primary transition-colors cursor-pointer"
               >
                 <ZoomOut className="h-5 w-5" />
@@ -163,7 +163,7 @@ export function ImageViewer({ src, alt = "Imagem do chat" }: ImageViewerProps) {
               <button
                 type="button"
                 onClick={handleZoomIn}
-                title="Aumentar Zoom (+)"
+                title="Zoom In (+)"
                 className="rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-primary transition-colors cursor-pointer"
               >
                 <ZoomIn className="h-5 w-5" />
@@ -171,7 +171,7 @@ export function ImageViewer({ src, alt = "Imagem do chat" }: ImageViewerProps) {
               <button
                 type="button"
                 onClick={handleRotate}
-                title="Rodar 90°"
+                title="Rotate 90°"
                 className="rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-primary transition-colors cursor-pointer"
               >
                 <RotateCw className="h-5 w-5" />
@@ -179,7 +179,7 @@ export function ImageViewer({ src, alt = "Imagem do chat" }: ImageViewerProps) {
               <button
                 type="button"
                 onClick={resetTransform}
-                title="Repor Tamanho Original"
+                title="Reset to Original Size"
                 className="rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-primary transition-colors cursor-pointer"
               >
                 <RotateCcw className="h-5 w-5" />
@@ -187,7 +187,7 @@ export function ImageViewer({ src, alt = "Imagem do chat" }: ImageViewerProps) {
               <button
                 type="button"
                 onClick={handleDownload}
-                title="Guardar Imagem"
+                title="Save Image"
                 className="rounded-lg p-2 text-white/80 hover:bg-white/10 hover:text-primary transition-colors cursor-pointer"
               >
                 <Download className="h-5 w-5" />
@@ -198,7 +198,7 @@ export function ImageViewer({ src, alt = "Imagem do chat" }: ImageViewerProps) {
               <DialogPrimitive.Close asChild>
                 <button
                   type="button"
-                  title="Fechar (ESC)"
+                  title="Close (ESC)"
                   className="rounded-lg p-2 text-white/80 hover:bg-red-500/20 hover:text-red-400 transition-colors cursor-pointer"
                 >
                   <X className="h-5 w-5" />

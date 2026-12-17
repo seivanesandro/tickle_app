@@ -89,8 +89,8 @@ export function useIdleTimeout(timeoutMinutes: number = 30) {
       useUserStore.getState().clearUser();
 
       if (reason === "expired") {
-        toast.error("Sessão expirada", {
-          description: "Estiveste inativo durante muito tempo. Faz login novamente.",
+        toast.error("Session expired", {
+          description: "You were inactive for too long. Please log in again.",
         });
       }
 

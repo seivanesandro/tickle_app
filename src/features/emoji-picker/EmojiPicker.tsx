@@ -14,7 +14,7 @@ const EMOJI_CATEGORIES = [
   {
     id: "faces",
     label: "😀",
-    title: "Expressões",
+    title: "Expressions",
     emojis: [
       "😀", "😂", "🤣", "😊", "😉", "😍", "🥰", "😘",
       "😜", "🤪", "🤨", "🧐", "🤓", "😎", "🥳", "😏",
@@ -25,7 +25,7 @@ const EMOJI_CATEGORIES = [
   {
     id: "spicy",
     label: "🔥",
-    title: "Atrevido",
+    title: "Saucy",
     emojis: [
       "😏", "😈", "👿", "🔥", "💋", "🥵", "🤤", "👅",
       "🫦", "🍑", "🍆", "🍒", "🍓", "🍾", "🥂", "🍷",
@@ -36,7 +36,7 @@ const EMOJI_CATEGORIES = [
   {
     id: "gestures",
     label: "👍",
-    title: "Gestos",
+    title: "Gestures",
     emojis: [
       "👍", "👎", "👌", "🤌", "🤏", "✌️", "🤞", "🤟",
       "🤘", "🤙", "👈", "👉", "👆", "👇", "☝️", "✋",
@@ -47,7 +47,7 @@ const EMOJI_CATEGORIES = [
   {
     id: "symbols",
     label: "💼",
-    title: "Símbolos & Tech",
+    title: "Symbols & Tech",
     emojis: [
       "✅", "❌", "⚡", "💡", "🚀", "💻", "📱", "🧠",
       "📊", "📈", "📌", "📎", "📝", "🔒", "🔑", "🎯",
@@ -72,7 +72,7 @@ export function EmojiPicker({ onEmojiSelect, disabled }: EmojiPickerProps) {
           size="icon"
           className="text-muted-foreground hover:text-primary transition-colors"
           disabled={disabled}
-          title="Adicionar emoji"
+          title="Add emoji"
         >
           <Smile className="h-5 w-5" />
         </Button>

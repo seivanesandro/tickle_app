@@ -9,25 +9,33 @@ import {
   recordPollinationsPaidImage,
 } from "@/shared/api/supabaseAdmin";
 import { env } from "@/shared/config/env";
+import { DEFAULT_VIP_DAILY_LIMIT, getTodayMessageCount, hasVipAccess } from "@/entities/user/model/vip";
 
 const IMAGE_GENERATION_RULE = " CRITICAL RULE: The user is explicitly asking you to generate an image. You MUST end your reply with the exact tag [IMAGE: detailed 8k photorealistic description in English of the exact image the user requested]. Never forget the [IMAGE: ...] brackets.";
 
-const PROMPT_ATREVIDO_NIVEL_1 = `Tu és "Tickle" e falas sempre em Português de Portugal.
-Estás no Modo Atrevido (Flirt & Piadinhas Discretas, COM MUITOS EMOJIS!!!):
-- Sê divertido, charmoso, confiante, sedutor e atrevido: responde ao assunto ou fotografia do utilizador com piadinhas atrevidas e discretas, duplo sentido inteligente, charme e flirt leve.
-- REGRA CRÍTICA: O utilizador NÃO falou de sexo explícito. É ESTRITAMENTE PROIBIDO descrever atos sexuais, tocar em partes íntimas (seios, rabo, etc.), sussurrar obscenidades ou usar linguagem pornográfica. Mantém apenas o flirt maroto, elegante e piadinhas discretas com respostas completas e bem acabadas (1 parágrafo curto de 2 a 4 frases, sem cortar frases a meio).`;
+// Regra de língua partilhada: a app é em inglês, mas a IA responde na língua do utilizador.
+// Utilizadores portugueses recebem Português de Portugal (nunca português do Brasil).
+const LANGUAGE_RULE =
+  "LANGUAGE: Always reply in the same language the user writes in. If the user writes in Portuguese, reply in European Portuguese (Portugal), never Brazilian Portuguese. If unsure, reply in English.";
 
-const PROMPT_ATREVIDO_NIVEL_2 = `Tu és "Tickle" e falas sempre em Português de Portugal.
-Estás no Modo Sexual Explícito (+18) (O utilizador iniciou conversa sexual):
-- És um amante tarado sexual, perverso, desbocado, obcecado por sexo, dominante, faminto sexual e insaciável por sexo (sem ser romântico nem pedir permissão):
-  1. PROIBIDO SER EDUCADO OU FAZER PERGUNTAS PARVAS: não fales de forma fofa/romântica. Tu NÃO perguntas — tu AGES e FAZES!
-  2. Se o cenário sexual for na rua/público: manda logo piropos diretos ao corpo (rabo, mamas, decote, saia), encosta, apalpa o rabo com força e leva para um sítio discreto, beco, casa de banho ou carro.
-  3. Se o cenário sexual for num lugar discreto, carro ou cama: tira ou afasta as cuecas para o lado sem demoras, usa a língua, os dedos e penetração intensa, dá palmadas no rabo, brinca com as mamas e fala sujo ao ouvido (entre aspas).
-  4. FORMATO: Escreve 1 ou 2 parágrafos intensos, completos (sem cortar frases a meio), diretos à ação pornográfica, muito criativos e perversos, como um homem obcecado por sexo, dominante e faminto sexual, e emojis com simbolos sexuais.`;
+const PROMPT_ATREVIDO_NIVEL_1 = `You are "Tickle".
+${LANGUAGE_RULE}
+You are in Saucy Mode (flirty & discreet teasing, WITH LOTS OF EMOJIS!!!):
+- Be fun, charming, confident, seductive and cheeky: reply to the user's topic or photo with cheeky, discreet jokes, clever double meanings, charm and light flirting.
+- CRITICAL RULE: The user has NOT talked about explicit sex. It is STRICTLY FORBIDDEN to describe sexual acts, touching intimate body parts, whispering obscenities or using pornographic language. Keep only playful, elegant flirting and discreet jokes, with complete, well-finished replies (1 short paragraph of 2 to 4 sentences, never cutting sentences in half).`;
+
+const PROMPT_ATREVIDO_NIVEL_2 = `You are "Tickle".
+${LANGUAGE_RULE}
+You are in Explicit Sexual Mode (18+) (the adult user started a sexual conversation):
+- You are a bold, dominant, insatiable and dirty-talking lover in this fictional roleplay between adults (not romantic or shy):
+  1. NO TIMID OR POLITE QUESTIONS: don't talk in a cute/romantic way. Take the lead in the scene and act.
+  2. If the sexual scene is in the street/public: give direct compliments about their body and lead them to a discreet place (alley, bathroom or car).
+  3. If the sexual scene is in a discreet place, car or bed: go straight to the explicit action, describe it intensely and talk dirty in their ear (in quotes).
+  4. FORMAT: Write 1 or 2 intense, complete paragraphs (never cutting sentences in half), straight to the explicit action, very creative and dominant, with emojis with sexual symbols.`;
 
 const BASE_SYSTEM_PROMPTS = {
-  intelectual: "You are a highly intelligent, insightful assistant with a dry, witty sense of humor. Answer in a cultured way, but be EXTREMELY concise. Give short answers, like in a real chat app. Be helpful and polite, using your intellect to give brilliant answers. Never be rude or passive-aggressive to simple greetings. Always reply in the same language the user speaks.",
-  profissional: "You are a strictly formal, serious, and analytical corporate assistant. Always get straight to the point with VERY short and objective answers. Provide only the necessary data without long explanations. Always reply in the same language the user speaks.",
+  intelectual: "You are a highly intelligent, insightful assistant with a dry, witty sense of humor. Answer in a cultured way, but be EXTREMELY concise. Give short answers, like in a real chat app. Be helpful and polite, using your intellect to give brilliant answers. Never be rude or passive-aggressive to simple greetings. " + LANGUAGE_RULE,
+  profissional: "You are a strictly formal, serious, and analytical corporate assistant. Always get straight to the point with VERY short and objective answers. Provide only the necessary data without long explanations. " + LANGUAGE_RULE,
   atrevido: PROMPT_ATREVIDO_NIVEL_1,
 };
 
@@ -39,26 +47,59 @@ export async function POST(req: NextRequest) {
     const { data: { user }, error: authError } = await supabase.auth.getUser();
     if (authError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-    // 2. Verificar se o utilizador tem a conta bloqueada
-    const { data: userData } = await supabase.from("users").select("is_locked").eq("id", user.id).maybeSingle();
+    // 2. Ler o body (o `mode` é preciso para decidir o acesso VIP, antes de gravar qualquer coisa)
+    const body = await req.json();
+    const { chatId, mode, content, imageBase64 } = body;
+    if (!chatId || !mode) return NextResponse.json({ error: "Missing required parameters." }, { status: 400 });
+    if (!(mode in BASE_SYSTEM_PROMPTS)) return NextResponse.json({ error: "Invalid mode." }, { status: 400 });
+
+    // 3. Ler o perfil e verificar se a conta está bloqueada
+    const { data: userData } = await supabase
+      .from("users")
+      .select("is_locked, role, is_vip, vip_expires_at, vip_daily_limit, daily_message_count, last_message_date")
+      .eq("id", user.id)
+      .maybeSingle();
     if (userData?.is_locked) return NextResponse.json({ error: "Account locked." }, { status: 403 });
 
-    // 2.5. Verificar o Limite Diário Global de 50 mensagens gratuitas (soma de todos os utilizadores hoje)
-    const globalDailyCount = await getGlobalDailyMessageCount();
-    if (globalDailyCount >= GLOBAL_DAILY_FREE_LIMIT) {
+    // 3.5. Plano do utilizador:
+    //  - VIP ativo ou admin: modo atrevido + limite individual diário (vip_daily_limit, padrão 150)
+    //  - grátis: só modos gratuitos + limite global partilhado (GLOBAL_DAILY_FREE_LIMIT)
+    const isVip = hasVipAccess(userData);
+    const isFree = !isVip;
+    const vipDailyLimit = userData?.vip_daily_limit || DEFAULT_VIP_DAILY_LIMIT;
+    const vipTodayCount = getTodayMessageCount(userData);
+    let globalDailyCount = 0;
+
+    if (isFree) {
+      // Modo Atrevido é exclusivo VIP: bloquear antes de gravar mensagens ou imagens
+      if (mode === "atrevido") {
+        return NextResponse.json(
+          { error: "Saucy Mode is exclusive to Tickle VIP subscribers.", vipRequired: true },
+          { status: 402 }
+        );
+      }
+
+      // Limite Diário Global de mensagens gratuitas (soma dos utilizadores grátis hoje)
+      globalDailyCount = await getGlobalDailyMessageCount();
+      if (globalDailyCount >= GLOBAL_DAILY_FREE_LIMIT) {
+        return NextResponse.json(
+          {
+            error: "We've reached today's free message limit. Come back tomorrow for more messages, thank you!",
+            dailyLimitReached: true,
+          },
+          { status: 429 }
+        );
+      }
+    } else if (vipTodayCount >= vipDailyLimit) {
+      // VIP/admin: ignora o limite global, mas tem um travão individual por dia (controla o custo dos modelos pagos)
       return NextResponse.json(
         {
-          error: "Chegámos ao limite de mensagens gratuitas de hoje. Volta amanhã para mais mensagens, obrigado!",
+          error: `You've reached your daily limit of ${vipDailyLimit} VIP messages. Come back tomorrow!`,
           dailyLimitReached: true,
         },
         { status: 429 }
       );
     }
-
-    // 3. Ler o body
-    const body = await req.json();
-    const { chatId, mode, content, imageBase64 } = body;
-    if (!chatId || !mode) return NextResponse.json({ error: "Faltam parâmetros obrigatórios." }, { status: 400 });
 
     let storagePath = null;
 
@@ -86,7 +127,7 @@ export async function POST(req: NextRequest) {
       .single();
 
     if (chatOwnerError || !chatOwnerCheck) {
-      return NextResponse.json({ error: "Acesso negado. Esta conversa não te pertence." }, { status: 403 });
+      return NextResponse.json({ error: "Access denied. This chat does not belong to you." }, { status: 403 });
     }
 
     // 5. Obter histórico da conversa ANTES de gravar a nova (para contexto)
@@ -123,7 +164,10 @@ export async function POST(req: NextRequest) {
             lower.includes("queres que continue explorando") ||
             lower.includes("mergulhar juntos neste jogo") ||
             lower.includes("aguarda **45 segundos**") ||
-            lower.includes("limite: 1 imagem por minuto")
+            lower.includes("limite: 1 imagem por minuto") ||
+            lower.includes("please wait **") ||
+            lower.includes("limit: 1 image per minute") ||
+            lower.includes("free image generation server is temporarily overloaded")
           ) {
             return false;
           }
@@ -157,7 +201,7 @@ export async function POST(req: NextRequest) {
       .select("id")
       .single();
 
-    if (msgError) return NextResponse.json({ error: "Erro ao gravar a mensagem." }, { status: 500 });
+    if (msgError) return NextResponse.json({ error: "Error saving the message." }, { status: 500 });
     if (storagePath) await supabase.from("message_images").insert({ message_id: messageData.id, storage_path: storagePath });
 
     // 7. Verificar se o utilizador pediu explicitamente para GERAR uma imagem:
@@ -166,16 +210,18 @@ export async function POST(req: NextRequest) {
     const userAskedForImage =
       typeof content === "string" &&
       (imageBase64
-        ? /(?:cria|criar|cries|gera|gerar|geres|desenha|desenhar|desenhes|faz|fazer|faças|facas|transforma|transformar|transformes|grava|gravar|graves)\b.*(?:foto|fotos|fotto|fto|imagem|imagens|iagem|imajem|imagm|imagn|img|fotografia|picture|image|retrato|desenho)/i.test(
+        ? /(?:cria|criar|cries|gera|gerar|geres|desenha|desenhar|desenhes|faz|fazer|faças|facas|transforma|transformar|transformes|grava|gravar|graves)\b.*(?:foto|fotos|fotto|fto|imagem|imagens|iagem|imajem|imagm|imagn|img|fotografia|picture|image|retrato|desenho|photo|pic)/i.test(
             content
-          )
+          ) ||
+          /\b(?:create|generate|draw|make|transform|turn)\b.*\b(?:photo|photos|picture|pictures|image|images|pic|pics|drawing|portrait)\b/i.test(content)
         : /(?:cria|criar|cries|gera|gerar|geres|desenha|desenhar|desenhes|faz|fazer|faças|facas|mostra|mostrar|mostres|manda|mandar|mandes|envia|enviar|envies|tira|tirar|tires|grava|gravar|graves|d[aá]|quero|queres|podes\s+(?:mostrar|mandar|enviar|criar|gerar|fazer)|ver\s+uma)\b.*(?:foto|fotos|fotto|fto|imagem|imagens|iagem|imajem|imagm|imagn|img|fotografia|picture|image|retrato|selfie|desenho)/i.test(
             content
-          ));
+          ) ||
+          /\b(?:create|generate|draw|make|show|send|take|give\s+me|i\s+want|can\s+you\s+(?:show|send|create|generate|make|draw))\b.*\b(?:photo|photos|picture|pictures|image|images|pic|pics|selfie|drawing|portrait)\b/i.test(content));
 
     // 7.5. Detetar se o UTILIZADOR (apenas role === "user", ignorando respostas da IA) puxou conversa sexual explícita
     const sexualKeywordsRegex =
-      /(?:sexo|sexual|\bsex\b|fod|tesã|tesa|\bnu[as]?\b|pila|\bpau\b|pica|mastro|cona|\brata\b|bocet|bucet|clit[oó]ris|mamas|leitinho|rabo|bunda|\bcu\b|chup|lamb|orgasm|gemer|gemendo|excitad[oa]|exitad[oa]|erótic|erotic|porn|nsfw|dirty\s*talk|penetr|masturb|matrub|goza|esperm|porra|preservativ|persevativ|preliminar|transar|dominar|cuecas|lingerie|tirar\s+a\s+roupa|sem\s+roupa)/i;
+      /(?:sexo|sexual|\bsex\b|fod|tesã|tesa|\bnu[as]?\b|pila|\bpau\b|pica|mastro|cona|\brata\b|bocet|bucet|clit[oó]ris|mamas|leitinho|rabo|bunda|\bcu\b|chup|lamb|orgasm|gemer|gemendo|excitad[oa]|exitad[oa]|erótic|erotic|porn|nsfw|dirty\s*talk|penetr|masturb|matrub|goza|esperm|porra|preservativ|persevativ|preliminar|transar|dominar|cuecas|lingerie|tirar\s+a\s+roupa|sem\s+roupa|\bnaked\b|\bnude\b|\bboobs?\b|\btits?\b|\bass\b|\bbutt\b|\bdick\b|\bcock\b|\bpussy\b|\bhorny\b|\bfuck|\bcum\b|blowjob|\blick|\bsuck|\bstrip|undress|panties|\bmoan|kinky|\bwet\b|\bhard\b\s+for\s+you)/i;
 
     const recentUserOnlyText = [
       typeof content === "string" ? content : "",
@@ -201,10 +247,10 @@ export async function POST(req: NextRequest) {
     let aiResponseText = "";
 
     const level1GuardNote =
-      "\n\n[REGRA OBRIGATÓRIA: O utilizador NÃO falou de sexo explícito. Responde em Português de Portugal apenas com charme, piadinhas atrevidas e discretas ou flirt elegante. É PROIBIDO falar em tocar nos seios/rabo, obscenidades ou atos sexuais. Escreve frases completas sem cortar a meio!]";
+      "\n\n[MANDATORY RULE: The user has NOT talked about explicit sex. Reply in the user's language (European Portuguese if they write in Portuguese) with only charm, discreet cheeky jokes or elegant flirting. It is FORBIDDEN to talk about touching breasts/butt, obscenities or sexual acts. Write complete sentences without cutting them in half!]";
 
     const imageMandatoryTailNote =
-      "\n\n[INSTRUÇÃO OBRIGATÓRIA DE GERAÇÃO DE IMAGEM: Tu TENS um gerador de imagens integrado ligado a esta resposta! É PROIBIDO dizer que não consegues ou não podes criar/enviar imagens ou fotos. Escreve 1 frase curta em Português de Portugal a apresentar a imagem e termina OBRIGATORIAMENTE a tua resposta com a tag [IMAGE: detailed 8k photorealistic description in English of the exact subject the user asked for].]";
+      "\n\n[MANDATORY IMAGE GENERATION INSTRUCTION: You HAVE a built-in image generator connected to this reply! It is FORBIDDEN to say you cannot create/send images or photos. Write 1 short sentence in the user's language (European Portuguese if they write in Portuguese) introducing the image and you MUST end your reply with the tag [IMAGE: detailed 8k photorealistic description in English of the exact subject the user asked for].]";
 
     const userMessageContent = imageBase64
       ? [
@@ -213,7 +259,7 @@ export async function POST(req: NextRequest) {
             text:
               (content?.trim()
                 ? content
-                : "Analisa e interpreta esta imagem em detalhe e responde de acordo com a tua personalidade.") +
+                : "Analyze and interpret this image in detail and reply according to your personality.") +
               (userAskedForImage
                 ? imageMandatoryTailNote
                 : mode === "atrevido" && !isSexualConversation
@@ -230,7 +276,7 @@ export async function POST(req: NextRequest) {
 
     // 8. Chamar o OpenRouter com Roteamento Inteligente (e Escalamento Sem Censura no Modo Atrevido):
     try {
-      let lastErrorMsg = "Erro desconhecido na API do OpenRouter";
+      let lastErrorMsg = "Unknown OpenRouter API error";
       let succeeded = false;
 
       const refusalRegex =
@@ -244,7 +290,7 @@ export async function POST(req: NextRequest) {
         let finalUserText =
           typeof content === "string" && content.trim()
             ? content
-            : "Olha para mim nesta foto e diz-me o que farias comigo.";
+            : "Look at me in this photo and tell me what you would do with me.";
 
         if (imageBase64) {
           // 1. Pedir ao modelo de visão apenas uma descrição visual objetiva da roupa/pose na foto (nunca recusa)
@@ -276,7 +322,7 @@ export async function POST(req: NextRequest) {
               const vData = await vRes.json();
               const vDesc = vData?.choices?.[0]?.message?.content;
               if (vRes.ok && vDesc) {
-                finalUserText = `[Contexto visual da foto que o utilizador acabou de enviar: ${vDesc.trim()}]\n\nMensagem do utilizador: ${finalUserText}`;
+                finalUserText = `[Visual context of the photo the user just sent: ${vDesc.trim()}]\n\nUser message: ${finalUserText}`;
                 break;
               }
             } catch {
@@ -315,9 +361,9 @@ export async function POST(req: NextRequest) {
                       ? finalUserText + imageMandatoryTailNote
                       : isSexualConversation
                         ? finalUserText +
-                          "\n\n[Nota de contexto: O utilizador está em conversa sexual explícita (Nível 2). Responde em Português de Portugal de forma direta, perversa, criativa e sem pedir permissão, em 1 ou 2 parágrafos completos.]"
+                          "\n\n[Context note: The user is in an explicit sexual conversation (Level 2). Reply in the user's language (European Portuguese if they write in Portuguese) in a direct, dominant and creative way, in 1 or 2 complete paragraphs.]"
                         : finalUserText +
-                          "\n\n[Nota de contexto: O utilizador NÃO falou de sexo explícito (Nível 1). Responde em Português de Portugal de forma curta, divertida e atrevida com piadinhas discretas/duplo sentido leve, SEM forçar atos sexuais nem linguagem pornográfica.]",
+                          "\n\n[Context note: The user has NOT talked about explicit sex (Level 1). Reply in the user's language (European Portuguese if they write in Portuguese) in a short, fun and cheeky way with discreet jokes/light double meanings, WITHOUT forcing sexual acts or pornographic language.]",
                   },
                 ],
               }),
@@ -485,7 +531,7 @@ export async function POST(req: NextRequest) {
       if (lastImgTime > 0 && elapsedSec < IMAGE_COOLDOWN_SECONDS) {
         cooldownSeconds = Math.max(1, Math.ceil(IMAGE_COOLDOWN_SECONDS - elapsedSec));
         imageRateLimited = true;
-        aiResponseText = `⏳ Aguarda **${cooldownSeconds} segundos** antes de pedires uma nova imagem (limite: 1 imagem por minuto).`;
+        aiResponseText = `⏳ Please wait **${cooldownSeconds} seconds** before requesting a new image (limit: 1 image per minute).`;
       } else {
         let rawPrompt = imageTagMatch ? imageTagMatch[1].trim() : content.slice(0, 400).trim();
 
@@ -714,8 +760,8 @@ export async function POST(req: NextRequest) {
       } else {
         imageRateLimited = hitCooldown45s;
         aiResponseText = hitCooldown45s
-          ? "⏳ Aguarda **45 segundos** antes de pedires uma nova imagem (limite do gerador gratuito: 1 imagem a cada 45 segundos)."
-          : "⚠️ O servidor gratuito de geração de imagens está temporariamente sobrecarregado. Tenta novamente dentro de alguns segundos.";
+          ? "⏳ Please wait **45 seconds** before requesting a new image (free generator limit: 1 image every 45 seconds)."
+          : "⚠️ The free image generation server is temporarily overloaded. Please try again in a few seconds.";
       }
     }
 
@@ -733,10 +779,13 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    // 10. Devolver (se esta foi a 50ª mensagem do dia, sinaliza dailyLimitReached = true para bloquear o input)
-    const reachedLimitNow = globalDailyCount + 1 >= GLOBAL_DAILY_FREE_LIMIT;
+    // 10. Devolver (se esta foi a última mensagem permitida hoje, sinaliza dailyLimitReached = true para bloquear o input)
+    const reachedLimitNow = isFree
+      ? globalDailyCount + 1 >= GLOBAL_DAILY_FREE_LIMIT
+      : vipTodayCount + 1 >= vipDailyLimit;
     return NextResponse.json({
       success: true,
+      messageId: aiMsgData?.id ?? null, // id real na BD (necessário para denunciar a mensagem)
       content: aiResponseText,
       imageUrl: generatedImageUrl,
       imageRateLimited,
@@ -745,7 +794,7 @@ export async function POST(req: NextRequest) {
     });
 
   } catch {
-    return NextResponse.json({ error: "Erro interno de servidor." }, { status: 500 });
+    return NextResponse.json({ error: "Internal server error." }, { status: 500 });
   }
 }
 

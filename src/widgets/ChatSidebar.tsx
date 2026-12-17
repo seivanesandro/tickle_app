@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { createClient } from "@/shared/api/supabaseBrowser";
+import { hasVipAccess } from "@/entities/user/model/vip";
 import { broadcastLogout } from "@/features/auth/useIdleTimeout";
 
 interface ChatSidebarProps {
@@ -20,6 +21,8 @@ interface ChatSidebarProps {
   onUpdateChatMode?: (chatId: string, newMode: "intelectual" | "profissional" | "atrevido") => void;
   onDeleteChat?: (chatId: string) => void;
   onRestoreChat?: (chat: IChat) => void;
+  /** Chamado quando um utilizador sem VIP tenta escolher o Modo Atrevido (abre a janela VIP). */
+  onVipRequired?: () => void;
 }
 
 export function ChatSidebar({
@@ -28,10 +31,12 @@ export function ChatSidebar({
   onUpdateChatMode,
   onDeleteChat,
   onRestoreChat,
+  onVipRequired,
 }: ChatSidebarProps) {
   const router = useRouter();
   const { activeChat, setActiveChat, clearChat } = useChatStore();
   const { currentUser, clearUser } = useUserStore();
+  const canUseSaucy = hasVipAccess(currentUser);
 
   async function handleCreateChat() {
     // Limpa imediatamente a conversa ativa e as mensagens na store
@@ -67,7 +72,14 @@ export function ChatSidebar({
 
   async function handleModeChange(chatId: string, newMode: string) {
     const typedMode = newMode as "intelectual" | "profissional" | "atrevido";
-    const { success, error } = await updateChatMode(chatId, typedMode);
+
+    // Utilizador grátis: não muda de modo, abre a janela VIP
+    if (typedMode === "atrevido" && !canUseSaucy) {
+      onVipRequired?.();
+      return;
+    }
+
+    const { success, error, vipRequired } = await updateChatMode(chatId, typedMode);
     if (success) {
       if (activeChat?.id === chatId) {
         setActiveChat({ ...activeChat, mode: typedMode });
@@ -76,6 +88,8 @@ export function ChatSidebar({
         onUpdateChatMode(chatId, typedMode);
       }
       toast.success("Personality updated!");
+    } else if (vipRequired) {
+      onVipRequired?.();
     } else {
       toast.error("Error", { description: error });
     }
@@ -144,7 +158,9 @@ export function ChatSidebar({
                 <SelectContent>
                   <SelectItem value="intelectual">Intellectual (Sarcastic)</SelectItem>
                   <SelectItem value="profissional">Professional (Formal)</SelectItem>
-                  <SelectItem value="atrevido">Saucy (Uncensored)</SelectItem>
+                  <SelectItem value="atrevido">
+                    {canUseSaucy ? "Saucy (Uncensored)" : "🔒 VIP · Saucy (Uncensored)"}
+                  </SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -182,6 +198,19 @@ export function ChatSidebar({
           <LogOut className="mr-2 h-4 w-4" />
           Log out
         </Button>
+
+        {/* Privacidade, termos e eliminação de conta (o botão "Delete my account" está na página /privacy) */}
+        <div className="pt-1 text-center text-xs">
+          <Link
+            href="/privacy"
+            className="text-muted-foreground hover:text-primary transition-colors"
+            onClick={() => {
+              if (onSelectChat) onSelectChat();
+            }}
+          >
+            Privacy, Terms & Delete account
+          </Link>
+        </div>
       </div>
     </div>
   );
